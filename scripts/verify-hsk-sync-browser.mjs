@@ -446,6 +446,60 @@ try {
   await waitKey(outagePage, '本地草稿之后的网站答案。')
   await outage.context.close()
   assert.equal(cloud.publications, successfulPublications, 'refreshes, failures, and draft replacement never republish')
+
+  const legacy = await isolatedContext({ allowOutageErrors: true })
+  const legacyPage = await legacy.context.newPage()
+  const fullSize = await legacyPage.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 900
+    canvas.height = 450
+    return canvas.toDataURL('image/png')
+  })
+  cloud.workbook.sets[0].pictures[0].image = fullSize
+  cloud.revision = 'legacy-full-size'
+  await open(legacyPage)
+  const displayed = legacyPage.locator('.practice-picture img').first()
+  await displayed.evaluate((image) => image.decode())
+  assert.deepEqual(await displayed.evaluate((image) => [image.naturalWidth, image.naturalHeight]), [200, 100])
+  await saved(legacyPage)
+  await legacyPage.evaluate(async (image) => {
+    const db = await new Promise((resolve) => {
+      const open = indexedDB.open('hsk-writing-workbook', 1)
+      open.onsuccess = () => resolve(open.result)
+    })
+    const transaction = db.transaction('workbooks', 'readwrite')
+    const store = transaction.objectStore('workbooks')
+    const record = store.get('current')
+    record.onsuccess = () => {
+      const entry = record.result
+      entry.workbook.sets[0].pictures[0].image = image
+      entry.workbook.sets[0].words[0].answers = ['本地保存的答案。']
+      entry.workbook.cloudDirty = true
+      store.put(entry, 'current')
+    }
+    await new Promise((resolve, reject) => {
+      transaction.oncomplete = resolve
+      transaction.onabort = () => reject(transaction.error)
+    })
+    db.close()
+  }, fullSize)
+  legacy.state.fail = true
+  await legacyPage.reload()
+  await displayed.waitFor()
+  await displayed.evaluate((image) => image.decode())
+  assert.deepEqual(await displayed.evaluate((image) => [image.naturalWidth, image.naturalHeight]), [200, 100])
+  await mode(legacyPage, 'Answer key')
+  await waitKey(legacyPage, '本地保存的答案。')
+  await saved(legacyPage)
+  const [resizedBackup] = await Promise.all([
+    legacyPage.waitForEvent('download'),
+    legacyPage.getByRole('button', { name: 'Back up workbook', exact: true }).click(),
+  ])
+  const compactDraft = JSON.parse(await readFile(await resizedBackup.path(), 'utf8'))
+  assert.deepEqual(compactDraft.sets[0].words[0].answers, ['本地保存的答案。'])
+  assert.notEqual(compactDraft.sets[0].pictures[0].image, fullSize)
+  assert.equal(cloud.publications, successfulPublications, 'resizing on read preserves the draft publication state')
+  await legacy.context.close()
   assert.deepEqual(browserErrors, [], 'no unexpected browser console or uncaught errors')
   console.log('HSK website sync browser verification passed: delayed cloud loading, blocked IndexedDB, automatic JPEG/key publication, all 50 pictures in a fresh browser, edits during slow uploads, read-only cache stability, focus/visibility/pageshow/online refresh, draft preservation, outage retry, and draft backup before replacement.')
 } finally {

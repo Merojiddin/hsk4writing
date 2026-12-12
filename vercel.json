@@ -20,7 +20,7 @@
   ],
   "functions": {
     "api/cleanup.ts": {
-      "maxDuration": 60
+      "maxDuration": 300
     },
     "api/workbook.ts": {
       "maxDuration": 60

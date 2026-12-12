@@ -48,6 +48,7 @@ export class WorkbookConflictError extends Error {
 }
 
 export const MAX_IMAGE_BYTES = 4 * 1024 * 1024
+export const MAX_PICTURE_EDGE = 200
 const MAX_IMAGE_LENGTH = Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 40
 const DATABASE_NAME = 'hsk-writing-workbook'
 const STORE_NAME = 'workbooks'

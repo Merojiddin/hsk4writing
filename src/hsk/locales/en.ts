@@ -120,6 +120,7 @@ export const en = {
     'This file could not be imported. Use a valid workbook JSON file.',
   exportSuccess: 'Workbook backup downloaded.',
   imageError: 'Choose a valid JPG/JPEG, PNG, WebP or GIF image up to 4 MB.',
+  savedPictureResizeError: 'A saved picture could not be resized. The workbook has been opened with its original pictures.',
   fileTooLarge: 'The import file is too large. Use a file under 100 MB.',
   name: 'Name',
   date: 'Date',
@@ -138,7 +139,7 @@ export const en = {
   imageDescription: 'Picture description',
   imageDescriptionPlaceholder: 'Briefly describe the picture',
   editingHelp:
-    'Separate word groups with a slash (/). Each set contains 10 word-order questions and 5 picture prompts.',
+    'Separate word groups with a slash (/). Each set contains 10 word-order questions and 5 picture prompts. Pictures are saved at up to 200 pixels on the longest side.',
   previous: 'Previous set',
   next: 'Next set',
   contentCount: 'Content added',

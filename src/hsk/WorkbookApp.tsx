@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -37,7 +37,7 @@ import { en } from './locales/en'
 import { vi } from './locales/vi'
 import { AnswerKeyEditor, PracticePanel } from './PracticePanel'
 import { normalizeAnswer } from './practice'
-import { readExerciseImage } from './images'
+import { readExerciseImage, resizeWorkbookImages } from './images'
 import {
   CloudConflictError,
   fetchCloudWorkbook,
@@ -394,6 +394,7 @@ export function WorkbookApp() {
     'saved' | 'saving' | 'saveError' | 'conflictError'
   >('saved')
   const [message, setMessage] = useState('')
+  const [pictureResizeFailed, setPictureResizeFailed] = useState(false)
   const [printing, setPrinting] = useState(false)
   const [importing, setImporting] = useState(false)
   const [cloudState, setCloudState] = useState<
@@ -410,6 +411,18 @@ export function WorkbookApp() {
   const saveAutomatically = useEffectEvent(() => { void saveToWebsite(true) })
   const applyRefreshedWorkbook = useEffectEvent((next: Workbook) => storeLocalWorkbook(next))
   const copy: Copy = language === 'vi' ? vi : en
+  // Old exports and device caches may contain pictures this browser cannot decode.
+  // Keep the original workbook usable if a conversion fails.
+  const resizeSavedPictures = useCallback(async (saved: Workbook) => {
+    try {
+      const resized = await resizeWorkbookImages(saved)
+      setPictureResizeFailed(false)
+      return resized
+    } catch {
+      setPictureResizeFailed(true)
+      return saved
+    }
+  }, [])
   const selected = workbook.sets.find((s) => s.id === active)!
   const keyedQuestions = [...selected.words, ...selected.pictures].filter(
     (question) => question.answers?.some((answer) => normalizeAnswer(answer)),
@@ -424,13 +437,15 @@ export function WorkbookApp() {
     // Wait for the shared copy before presenting a fresh browser with starter pages.
     const localRead = loadStartupCache()
     const cloudRead = fetchCloudWorkbook(localRead.catch(() => null))
-    void Promise.allSettled([localRead, cloudRead]).then(([local, cloud]) => {
+    void Promise.allSettled([localRead, cloudRead]).then(async ([local, cloud]) => {
       if (cancelled) return
       const saved = local.status === 'fulfilled' ? local.value : null
       const restored = saved ? restoreWorkbook(saved) : null
-      const next = cloud.status === 'fulfilled'
+      const reconciled = cloud.status === 'fulfilled'
         ? reconcileCloudWorkbook(restored, cloud.value)
         : restored ?? createWorkbook()
+      const next = await resizeSavedPictures(reconciled)
+      if (cancelled) return
       workbookRef.current = next
       setWorkbook(next)
       setLocalStorageUnavailable(local.status === 'rejected')
@@ -455,7 +470,7 @@ export function WorkbookApp() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [resizeSavedPictures])
   useEffect(() => {
     document.documentElement.lang = language
   }, [language])
@@ -506,7 +521,11 @@ export function WorkbookApp() {
         const remote = await fetchCloudWorkbook(workbookRef.current)
         if (cancelled || cloudBusy.current || capturedRevision !== revision.current) return
         const next = reconcileCloudWorkbook(workbookRef.current, remote)
-        if (!sameWorkbook(workbookRef.current, next)) applyRefreshedWorkbook(next)
+        if (!sameWorkbook(workbookRef.current, next)) {
+          const resized = await resizeSavedPictures(next)
+          if (cancelled || cloudBusy.current || capturedRevision !== revision.current) return
+          applyRefreshedWorkbook(resized)
+        }
         setCloudPictureCount(remote.workbook ? uploadedPictureCount(remote.workbook) : 0)
         setCloudState('ready')
         setCloudAutosaveBlocked(false)
@@ -529,7 +548,7 @@ export function WorkbookApp() {
       window.removeEventListener('pageshow', onPageShow)
       document.removeEventListener('visibilitychange', onRefresh)
     }
-  }, [loaded, cloudState, cloudAutosaveBlocked, localStorageUnavailable])
+  }, [loaded, cloudState, cloudAutosaveBlocked, localStorageUnavailable, resizeSavedPictures])
 
   function storeLocalWorkbook(next: Workbook) {
     if (imageDataSize(next) > MAX_TOTAL_IMAGE_CHARS) {
@@ -558,6 +577,7 @@ export function WorkbookApp() {
     try {
       if (snapshot.cloudRevision === undefined) {
         const remote = await fetchCloudWorkbook()
+        if (remote.workbook) remote.workbook = await resizeSavedPictures(remote.workbook)
         snapshot = { ...reconcileCloudWorkbook(workbookRef.current, remote), cloudRevision: remote.revision }
         storeLocalWorkbook(snapshot)
         capturedRevision = revision.current
@@ -595,6 +615,7 @@ export function WorkbookApp() {
     setCloudState('loading')
     try {
       const remote = await fetchCloudWorkbook()
+      const websiteCopy = remote.workbook && await resizeSavedPictures(remote.workbook)
       // A fresh download preserves a local draft before the user explicitly replaces it.
       if (workbookRef.current.cloudDirty) exportWorkbook()
       if (revision.current !== capturedRevision) {
@@ -603,7 +624,7 @@ export function WorkbookApp() {
         return
       }
       storeLocalWorkbook({
-        ...(remote.workbook ?? workbookRef.current),
+        ...(websiteCopy ?? workbookRef.current),
         cloudRevision: remote.revision,
         cloudDirty: !remote.workbook && Boolean(workbookRef.current.cloudDirty),
       })
@@ -655,18 +676,7 @@ export function WorkbookApp() {
     }
     setImporting(true)
     try {
-      const incoming = validateWorkbook(JSON.parse(await file.text()))
-      await Promise.all(
-        incoming.sets.flatMap((set) =>
-          set.pictures
-            .filter((p) => p.image)
-            .map(async (p) => {
-              const img = new Image()
-              img.src = p.image
-              await img.decode()
-            }),
-        ),
-      )
+      const incoming = await resizeWorkbookImages(validateWorkbook(JSON.parse(await file.text())))
       // Check cross-set IDs before scheduling the state update, so invalid imports never reach React render.
       mergeWorkbook(workbookRef.current, incoming)
       updateWorkbook((current) => mergeWorkbook(current, incoming))
@@ -848,13 +858,13 @@ export function WorkbookApp() {
                 </button>
               </div>
             </div>
-            {message && (
+            {(message || pictureResizeFailed) && (
               <div className="notice" role="status">
-                <span>{message}</span>
+                <span>{pictureResizeFailed ? copy.savedPictureResizeError : message}</span>
                 <button
                   className="icon-button"
                   aria-label={copy.close}
-                  onClick={() => setMessage('')}
+                  onClick={() => { setPictureResizeFailed(false); setMessage('') }}
                 >
                   <X size={16} />
                 </button>

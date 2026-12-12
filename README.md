@@ -17,7 +17,7 @@ Open http://localhost:5174/. The webpage entry is `index.html`; the main interfa
 - Open **Answer key** to enter accepted sentences, one per line (up to 10 alternatives per question). Keys save automatically with the shared workbook. No answer keys are supplied initially.
 - Checking ignores whitespace and common punctuation. Questions without a key are not graded. Picture sentences that differ from the key are marked for review because other sentences may also be valid; this is a comparison tool, not a grammar or meaning evaluator.
 - Select a set and choose **Edit content** to add word groups, keywords, and pictures.
-- Pictures support JPG/JPEG, PNG, WebP, and GIF files up to 4 MB. JPGs work even when the device supplies missing or nonstandard file-type metadata.
+- Pictures support JPG/JPEG, PNG, WebP, and GIF files up to 4 MB. Uploaded and imported pictures fit within 200 × 200 pixels and keep their proportions. Smaller pictures retain their original encoding. Oversized animations become still pictures. JSON backups embed the saved pictures.
 - Choose English or Vietnamese instructions.
 - Use **Worksheet preview** or **Print / Save PDF** for blank worksheets: the current set (2 pages) or all 45 sets (90 pages). Learner answers and keys do not appear in print. Turn off browser headers and footers for clean pages.
 - Use **Back up workbook** to download a portable JSON file. **Import data** replaces matching numbered sets and retains the rest.
@@ -60,4 +60,4 @@ The Vercel project `hsk4writing` is connected to this repository. Pushes to `mai
 
 Vercel configuration is in `vercel.json`: framework Vite, build command `npm run build`, output `dist`. The application is served at `/`; old `/hsk` and `/hsk.html` paths redirect there. The server requires `BLOB_READ_WRITE_TOKEN`, automatically provisioned by the linked private Blob store. Never expose it with a `VITE_` prefix or commit `.env.local`. `npm run dev` supports local editing; use `vercel dev` for cloud API development.
 
-Set a random `CRON_SECRET` in the project's production environment. Vercel uses it to authenticate the daily `/api/cleanup` request. The job verifies the published workbook before removing abandoned uploads and obsolete copies left by earlier releases.
+Set a random `CRON_SECRET` in the project's production environment. Vercel uses it to authenticate the daily `/api/cleanup` request. The job verifies the published workbook, removes obsolete files and resizes legacy pictures when storage is available.

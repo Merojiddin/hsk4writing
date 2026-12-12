@@ -119,6 +119,7 @@ export const vi = {
   importError: 'Không thể nhập tệp này. Hãy dùng tệp JSON sổ bài tập hợp lệ.',
   exportSuccess: 'Đã tải xuống bản sao lưu sổ bài tập.',
   imageError: 'Chọn ảnh JPG/JPEG, PNG, WebP hoặc GIF hợp lệ, dung lượng tối đa 4 MB.',
+  savedPictureResizeError: 'Không thể thu nhỏ một ảnh đã lưu. Sổ bài tập đã được mở với các ảnh gốc.',
   fileTooLarge: 'Tệp nhập quá lớn. Hãy dùng tệp có dung lượng dưới 100 MB.',
   name: 'Họ và tên',
   date: 'Ngày',
@@ -136,7 +137,7 @@ export const vi = {
   imageDescription: 'Mô tả tranh',
   imageDescriptionPlaceholder: 'Mô tả ngắn gọn nội dung tranh',
   editingHelp:
-    'Ngăn cách các nhóm từ bằng dấu gạch chéo (/). Mỗi đề gồm 10 câu sắp xếp từ và 5 bài tập theo tranh.',
+    'Ngăn cách các nhóm từ bằng dấu gạch chéo (/). Mỗi đề gồm 10 câu sắp xếp từ và 5 bài tập theo tranh. Cạnh dài nhất của ảnh sau khi lưu tối đa là 200 pixel.',
   previous: 'Đề trước',
   next: 'Đề tiếp theo',
   contentCount: 'Nội dung đã thêm',

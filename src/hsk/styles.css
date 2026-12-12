@@ -947,6 +947,8 @@ h1 {
 .picture-box img {
   width: 100%;
   height: 100%;
+  max-width: 200px;
+  max-height: 200px;
   object-fit: contain;
 }
 .picture-placeholder {
@@ -1085,6 +1087,8 @@ h1 {
 .image-upload img {
   width: 100%;
   height: 100%;
+  max-width: 200px;
+  max-height: 200px;
   object-fit: contain;
 }
 .image-upload input {

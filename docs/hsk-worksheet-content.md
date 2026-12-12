@@ -6,6 +6,8 @@ The worksheet builder supports 45 numbered practice sets. Every set has 10 scram
 
 Use the builder to edit words, upload pictures, and export a JSON backup. Words are plain text; separate scrambled pieces with ` / `. Picture descriptions provide alternative text and should describe only the visible scene. All image content is embedded into JSON so exported backups can be moved between devices.
 
+The app fits pictures within 200 × 200 pixels, preserving their aspect ratio. Uploaded files, imports and older saved workbooks use this same limit. Oversized animations are saved as still pictures. Pictures already within the limit retain their original bytes, and existing backup files can still be imported.
+
 Importing a workbook replaces only the corresponding numbered sets and preserves every other set. To update one set, import a file containing only that set. Imported sets must still have all 10 word questions and all 5 picture questions; empty strings are allowed for unfinished content. Importing does not append questions inside a set. Export a backup before replacing existing sets.
 
 ## JSON format

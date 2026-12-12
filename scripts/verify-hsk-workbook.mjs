@@ -114,13 +114,11 @@ try {
     .fill('戴')
   const image = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
-    canvas.width = 600
-    canvas.height = 400
+    canvas.width = 400
+    canvas.height = 800
     const ctx = canvas.getContext('2d')
-    ctx.fillStyle = '#f2eee2'
-    ctx.fillRect(0, 0, 600, 400)
     ctx.fillStyle = '#783d42'
-    ctx.fillRect(200, 80, 200, 240)
+    ctx.fillRect(100, 200, 200, 400)
     return canvas.toDataURL('image/png').split(',')[1]
   })
   await page
@@ -132,6 +130,18 @@ try {
       buffer: Buffer.from(image, 'base64'),
     })
   await page.locator('.image-upload img').waitFor()
+  const thumbnail = page.locator('.image-upload img').first()
+  const pngThumbnail = await thumbnail.getAttribute('src')
+  assert.deepEqual(await thumbnail.evaluate(async (img) => {
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(img, 0, 0)
+    return [canvas.width, canvas.height, ctx.getImageData(0, 0, 1, 1).data[3], ctx.getImageData(50, 100, 1, 1).data[3]]
+  }), [100, 200, 0, 255], 'portrait upload retains aspect ratio and transparency')
+  assert.ok(pngThumbnail.length < image.length, 'thumbnail uses fewer encoded bytes')
   const jpeg = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
     canvas.width = 600
@@ -161,6 +171,10 @@ try {
     assert.equal(await page.locator('.notice').count(), 0, `${name} uploads with MIME type ${mimeType || '(empty)'}`)
   }
   const beforeBadImage = await page.locator('.image-upload img').first().getAttribute('src')
+  assert.deepEqual(await thumbnail.evaluate(async (img) => {
+    await img.decode()
+    return [img.naturalWidth, img.naturalHeight]
+  }), [200, 133], 'landscape JPG is saved at its proportional size')
   await imageInput.setInputFiles({
     name: 'broken.jpg',
     mimeType: 'image/jpeg',
@@ -184,10 +198,14 @@ try {
   )
   const data = await backup(page)
   assert.equal(data.sets.length, 45)
+  assert.equal(data.sets[1].pictures[0].image, beforeBadImage, 'backup contains resized bytes')
   const partial = structuredClone(data)
   partial.sets = [partial.sets[2]]
   partial.sets[0].words[0].words = '每天 / 我 / 学习 / 汉语'
+  partial.sets[0].pictures[0].image = 'data:image/png;base64,' + image
+  partial.sets[0].pictures[1].image = beforeBadImage
   await uploadJson(page, partial)
+  await page.getByRole('status').filter({ hasText: 'Content imported.' }).waitFor()
   await saved(page)
   await choose(page, 2)
   assert.equal(
@@ -200,7 +218,11 @@ try {
     await page.locator('.word-input-row input').first().inputValue(),
     '每天 / 我 / 学习 / 汉语',
   )
+  const imported = (await backup(page)).sets[2].pictures
+  assert.equal(imported[0].image, pngThumbnail, 'legacy imported picture is downsized like an upload')
+  assert.equal(imported[1].image, beforeBadImage, 'a 200px imported picture retains its original bytes')
   const bad = structuredClone(partial)
+  bad.sets[0].pictures[1].image = ''
   bad.sets[0].pictures[0].image = 'data:image/png;base64,YQ=='
   await uploadJson(page, bad)
   await page
@@ -209,7 +231,7 @@ try {
     .waitFor()
   assert.equal(
     await page.locator('.image-upload img').count(),
-    0,
+    2,
     'broken imported images do not replace data',
   )
 
