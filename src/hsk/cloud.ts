@@ -20,15 +20,12 @@ async function request(body?: Record<string, unknown>) {
   if (!response.ok) throw new CloudRequestError(response.status)
   return response.json()
 }
-export async function fetchCloudWorkbook(cached?: Workbook): Promise<{
-  revision: string | null
-  workbook: Workbook | null
-}> {
+async function fetchCloudMetadata(): Promise<{ revision: string; url: URL } | null> {
   const metadata = await request()
   if (!metadata || typeof metadata !== 'object')
     throw new Error('invalid_cloud_response')
   if (metadata.revision === null && metadata.downloadUrl === null)
-    return { revision: null, workbook: null }
+    return null
   if (
     typeof metadata.revision !== 'string' ||
     !metadata.revision ||
@@ -45,6 +42,25 @@ export async function fetchCloudWorkbook(cached?: Workbook): Promise<{
     )
   )
     throw new Error('invalid_cloud_url')
+  return { revision: metadata.revision, url }
+}
+async function downloadSnapshot(url: URL): Promise<Response> {
+  const response = await fetch(url, {
+    cache: 'no-store',
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(120000),
+  })
+  if (!response.ok) throw new Error('cloud_unavailable')
+  return response
+}
+
+export async function fetchCloudWorkbook(cache?: Workbook | Promise<Workbook | null>): Promise<{
+  revision: string | null
+  workbook: Workbook | null
+}> {
+  let metadata = await fetchCloudMetadata()
+  if (!metadata) return { revision: null, workbook: null }
+  const cached = await cache
   if (
     cached?.cloudDirty === false &&
     cached.cloudRevision === metadata.revision
@@ -53,12 +69,16 @@ export async function fetchCloudWorkbook(cached?: Workbook): Promise<{
     if (workbook.sets.length === 45)
       return { revision: metadata.revision, workbook }
   }
-  const response = await fetch(url, {
-    cache: 'no-store',
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(120000),
-  })
-  if (!response.ok) throw new Error('cloud_unavailable')
+  let response: Response
+  try {
+    response = await downloadSnapshot(metadata.url)
+  } catch (error) {
+    // A newer save may retire this workbook while its signed URL is in transit.
+    const latest = await fetchCloudMetadata().catch(() => null)
+    if (!latest || latest.revision === metadata.revision) throw error
+    metadata = latest
+    response = await downloadSnapshot(metadata.url)
+  }
   const workbook = toCloudWorkbook(validateWorkbook(await response.json()))
   if (workbook.sets.length !== 45) throw new Error('invalid_cloud_workbook')
   return { revision: metadata.revision, workbook }
@@ -67,6 +87,11 @@ export async function publishWorkbook(
   workbook: Workbook,
   revision: string | null,
 ): Promise<string> {
+  if (revision && workbook.cloudRevision === revision && workbook.cloudDirty === false) {
+    const metadata = await fetchCloudMetadata()
+    if (metadata?.revision !== revision) throw new CloudConflictError('conflict')
+    return revision
+  }
   const snapshot = new Blob(
     [JSON.stringify(toCloudWorkbook(validateWorkbook(workbook)))],
     { type: 'application/json' },

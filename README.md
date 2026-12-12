@@ -27,7 +27,7 @@ Uploads and edits automatically save locally and publish the complete workbook t
 
 Fresh and incognito browsers load the website materials even when browser storage is unavailable. Returning to a clean page or reconnecting checks for newer website content. Unpublished local drafts are preserved. Browser-only materials from an older version must be synced from the original uploading device; they cannot be recovered from an incognito window.
 
-There is no login: anyone with the link can edit the shared workbook. Storage uses the existing Vercel Hobby account within its free usage limits. Keep JSON backups of important work.
+Anyone with the link can edit the shared workbook. The site keeps one published workbook with its pictures and answer keys. A successful edit replaces the previous copy. Use **Back up workbook** to keep a personal copy of an earlier version.
 
 See [content and backup format](docs/hsk-worksheet-content.md) and the [project map](docs/PROJECT_MAP.md).
 
@@ -38,6 +38,7 @@ npm run build
 npm run lint
 npm run verify:content
 npm run verify:cloud
+npm run verify:retention
 npm run verify:practice
 # With npm run dev running in another terminal:
 npm run verify:hsk
@@ -58,3 +59,5 @@ GitHub: https://github.com/Merojiddin/hsk4writing
 The Vercel project `hsk4writing` is connected to this repository. Pushes to `main` deploy to production automatically.
 
 Vercel configuration is in `vercel.json`: framework Vite, build command `npm run build`, output `dist`. The application is served at `/`; old `/hsk` and `/hsk.html` paths redirect there. The server requires `BLOB_READ_WRITE_TOKEN`, automatically provisioned by the linked private Blob store. Never expose it with a `VITE_` prefix or commit `.env.local`. `npm run dev` supports local editing; use `vercel dev` for cloud API development.
+
+Set a random `CRON_SECRET` in the project's production environment. Vercel uses it to authenticate the daily `/api/cleanup` request. The job verifies the published workbook before removing abandoned uploads and obsolete copies left by earlier releases.

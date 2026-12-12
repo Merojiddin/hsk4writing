@@ -1,7 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   CloudHttpError,
-  cleanCloudSnapshots,
   prepareCloudUpload,
   publishCloudUpload,
   readCloudWorkbook,
@@ -39,12 +38,8 @@ export default async function handler(req: Request, res: ServerResponse) {
       return respond(400, { error: 'invalid_request' })
     if (body.action === 'prepare')
       return respond(200, await prepareCloudUpload(body.revision))
-    if (body.action === 'publish') {
-      const result = await publishCloudUpload(body.pathname, body.revision)
-      // Cleanup errors must not turn a committed save into a reported failure.
-      await cleanCloudSnapshots().catch(() => undefined)
-      return respond(200, result)
-    }
+    if (body.action === 'publish')
+      return respond(200, await publishCloudUpload(body.pathname, body.revision))
     return respond(400, { error: 'invalid_request' })
   } catch (error) {
     if (error instanceof CloudHttpError)

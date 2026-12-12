@@ -3,6 +3,9 @@
   "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "crons": [
+    { "path": "/api/cleanup", "schedule": "5 11 * * *" }
+  ],
   "redirects": [
     {
       "source": "/hsk.html",
@@ -16,6 +19,9 @@
     }
   ],
   "functions": {
+    "api/cleanup.ts": {
+      "maxDuration": 60
+    },
     "api/workbook.ts": {
       "maxDuration": 60
     }

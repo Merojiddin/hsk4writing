@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   get,
   put,
@@ -13,7 +13,8 @@ import { toCloudWorkbook, validateWorkbook } from '../src/hsk/data.js'
 const POINTER = 'published/current.json'
 const LIMIT = 100 * 1024 * 1024
 const WINDOW = 15 * 60 * 1000
-const snapshotPattern = /^snapshots\/[a-f0-9-]{36}\.json$/
+// New workbooks are bound to their base revision. Legacy snapshots lack this directory.
+const snapshotPattern = /^(?:snapshots\/|workbooks\/([a-f0-9]{64})\/)[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.json$/
 type Publication = { pathname: string; savedAt: string; previous?: string }
 export class CloudHttpError extends Error {
   constructor(
@@ -29,7 +30,14 @@ async function currentPublication() {
   if (!result) return null
   if (!result.stream) throw new Error('Missing publication stream')
   const value = (await new Response(result.stream).json()) as Publication
-  if (!snapshotPattern.test(value.pathname))
+  if (
+    !value || typeof value.pathname !== 'string' || !snapshotPattern.test(value.pathname) ||
+    typeof value.savedAt !== 'string' || !Number.isFinite(Date.parse(value.savedAt)) ||
+    (value.previous !== undefined &&
+      (typeof value.previous !== 'string' || !snapshotPattern.test(value.previous) ||
+       value.previous === value.pathname)) ||
+    !result.blob.etag
+  )
     throw new Error('Invalid publication pointer')
   return { ...value, revision: result.blob.etag }
 }
@@ -39,6 +47,10 @@ function expectedRevision(value: unknown): string | null {
   if (typeof value !== 'string' || !value || value.length > 128)
     throw new CloudHttpError(400, 'invalid_request')
   return value
+}
+
+function revisionDirectory(revision: string | null) {
+  return createHash('sha256').update(JSON.stringify(revision)).digest('hex')
 }
 
 export async function readCloudWorkbook() {
@@ -67,7 +79,7 @@ export async function prepareCloudUpload(revision: unknown) {
   const current = await currentPublication()
   if ((current?.revision ?? null) !== expected)
     throw new CloudHttpError(409, 'conflict')
-  const pathname = `snapshots/${randomUUID()}.json`
+  const pathname = `workbooks/${revisionDirectory(expected)}/${randomUUID()}.json`
   const constraints = {
     pathname,
     operations: ['put'] as ['put'],
@@ -86,29 +98,19 @@ export async function prepareCloudUpload(revision: unknown) {
   return { pathname, uploadUrl: presignedUrl }
 }
 
-export async function publishCloudUpload(path: unknown, revision: unknown) {
-  const expected = expectedRevision(revision)
-  if (typeof path !== 'string' || !snapshotPattern.test(path))
-    throw new CloudHttpError(400, 'invalid_request')
-  const current = await currentPublication()
-  // A lost HTTP response can be retried without making a second revision.
-  if (current?.pathname === path)
-    return { revision: current.revision, savedAt: current.savedAt }
-  if ((current?.revision ?? null) !== expected)
-    throw new CloudHttpError(409, 'conflict')
+async function verifyStoredWorkbook(path: string, oldestUpload = 0) {
   const snapshot = await get(path, { access: 'private', useCache: false })
   if (
     !snapshot?.stream ||
     snapshot.blob.size > LIMIT ||
-    Date.now() - snapshot.blob.uploadedAt.getTime() > WINDOW
+    !(snapshot.blob.uploadedAt.getTime() >= oldestUpload)
   )
     throw new CloudHttpError(400, 'invalid_snapshot')
-  let workbook
   try {
     const bytes = await new Response(snapshot.stream).arrayBuffer()
     if (!bytes.byteLength || bytes.byteLength > LIMIT)
       throw new Error('Invalid size')
-    workbook = toCloudWorkbook(
+    const workbook = toCloudWorkbook(
       validateWorkbook(JSON.parse(new TextDecoder().decode(bytes))),
     )
     if (workbook.sets.length !== 45) throw new Error('Expected all sets')
@@ -133,15 +135,25 @@ export async function publishCloudUpload(path: unknown, revision: unknown) {
   } catch {
     throw new CloudHttpError(400, 'invalid_snapshot')
   }
+}
+
+export async function publishCloudUpload(path: unknown, revision: unknown) {
+  const expected = expectedRevision(revision)
+  if (typeof path !== 'string') throw new CloudHttpError(400, 'invalid_request')
+  const match = snapshotPattern.exec(path)
+  if (!match) throw new CloudHttpError(400, 'invalid_request')
+  const current = await currentPublication()
+  // A lost HTTP response can be retried without making a second revision.
+  if (current?.pathname === path)
+    return { revision: current.revision, savedAt: current.savedAt }
+  if ((current?.revision ?? null) !== expected || (match[1] && match[1] !== revisionDirectory(expected)))
+    throw new CloudHttpError(409, 'conflict')
+  await verifyStoredWorkbook(path, Date.now() - WINDOW)
   const savedAt = new Date().toISOString()
   try {
     const result = await put(
       POINTER,
-      JSON.stringify({
-        pathname: path,
-        savedAt,
-        ...(current ? { previous: current.pathname } : {}),
-      }),
+      JSON.stringify({ pathname: path, savedAt }),
       {
         access: 'private',
         addRandomSuffix: false,
@@ -152,6 +164,10 @@ export async function publishCloudUpload(path: unknown, revision: unknown) {
           : { allowOverwrite: false }),
       },
     )
+    // Only the winning writer retires its predecessor. A revision-bound file
+    // cannot be published again after this change, even by a racing writer.
+    if (current && current.pathname.startsWith('workbooks/'))
+      await del(current.pathname).catch(() => undefined)
     return { revision: result.etag, savedAt }
   } catch (error) {
     if (
@@ -163,18 +179,32 @@ export async function publishCloudUpload(path: unknown, revision: unknown) {
   }
 }
 
-/** Keep the current and preceding save; expire unused snapshots after one hour. */
+/** Reclaim abandoned uploads, old legacy revisions, and failed retirements. */
 export async function cleanCloudSnapshots() {
-  const [current, files] = await Promise.all([
-    currentPublication(),
-    list({ prefix: 'snapshots/', limit: 1000 }),
-  ])
-  if (!current) return
-  const expired = files.blobs.filter(
-    (file) =>
-      file.pathname !== current.pathname &&
-      file.pathname !== current.previous &&
-      Date.now() - file.uploadedAt.getTime() > 60 * 60 * 1000,
-  )
-  if (expired.length) await del(expired.map((file) => file.url))
+  const cutoff = Date.now() - 60 * 60 * 1000
+  const current = await currentPublication()
+  if (!current) return 0
+  let deleted = 0
+  for (const prefix of ['snapshots/', 'workbooks/']) {
+    let cursor: string | undefined
+    do {
+      const page = await list({ prefix, limit: 1000, cursor })
+      const expired = page.blobs.filter((file) =>
+        snapshotPattern.test(file.pathname) &&
+        file.pathname !== current.pathname &&
+        file.uploadedAt.getTime() < cutoff,
+      )
+      if (expired.length) {
+        // A pointer alone does not prove the live workbook is recoverable.
+        // Pay for this download only when there is actually something to retire.
+        if (!deleted) await verifyStoredWorkbook(current.pathname)
+        await del(expired.map((file) => file.pathname))
+        deleted += expired.length
+      }
+      if (!page.hasMore) break
+      if (!page.cursor || page.cursor === cursor) throw new Error('Invalid workbook list cursor')
+      cursor = page.cursor
+    } while (cursor)
+  }
+  return deleted
 }

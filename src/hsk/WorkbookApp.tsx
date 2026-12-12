@@ -56,6 +56,20 @@ const pictureCount = (set: WorksheetSet) =>
 const uploadedPictureCount = (workbook: Workbook) =>
   workbook.sets.reduce((total, set) => total + set.pictures.filter((q) => q.image).length, 0)
 
+async function loadStartupCache() {
+  let timeout: number | undefined
+  try {
+    return await Promise.race([
+      loadWorkbook(),
+      new Promise<never>((_, reject) => {
+        timeout = window.setTimeout(() => reject(new Error('Workbook cache timed out')), 5000)
+      }),
+    ])
+  } finally {
+    window.clearTimeout(timeout)
+  }
+}
+
 function Sheet({
   set,
   part,
@@ -408,7 +422,9 @@ export function WorkbookApp() {
     let cancelled = false
     // A failed private-browser cache must never prevent loading shared materials.
     // Wait for the shared copy before presenting a fresh browser with starter pages.
-    void Promise.allSettled([loadWorkbook(), fetchCloudWorkbook()]).then(([local, cloud]) => {
+    const localRead = loadStartupCache()
+    const cloudRead = fetchCloudWorkbook(localRead.catch(() => null))
+    void Promise.allSettled([localRead, cloudRead]).then(([local, cloud]) => {
       if (cancelled) return
       const saved = local.status === 'fulfilled' ? local.value : null
       const restored = saved ? restoreWorkbook(saved) : null
@@ -550,11 +566,13 @@ export function WorkbookApp() {
         snapshot,
         snapshot.cloudRevision!,
       )
-      storeLocalWorkbook({
-        ...workbookRef.current,
-        cloudRevision,
-        cloudDirty: revision.current !== capturedRevision,
-      })
+      if (cloudRevision !== snapshot.cloudRevision || snapshot.cloudDirty !== false) {
+        storeLocalWorkbook({
+          ...workbookRef.current,
+          cloudRevision,
+          cloudDirty: revision.current !== capturedRevision,
+        })
+      }
       setCloudPictureCount(uploadedPictureCount(snapshot))
       setCloudState('ready')
       if (!automatic) setMessage(copy.cloudSaveSuccess)

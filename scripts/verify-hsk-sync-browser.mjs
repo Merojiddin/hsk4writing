@@ -108,7 +108,7 @@ async function isolatedContext(options = {}) {
       browserErrors.push(message.text())
     })
   })
-  await context.addInitScript(({ denyStorage }) => {
+  await context.addInitScript(({ denyStorage, stallStorage }) => {
     window.syncCacheWrites = 0
     const originalPut = IDBObjectStore.prototype.put
     IDBObjectStore.prototype.put = function (...args) {
@@ -117,8 +117,10 @@ async function isolatedContext(options = {}) {
     }
     if (denyStorage) {
       indexedDB.open = () => { throw new DOMException('Simulated private-mode storage denial', 'SecurityError') }
+    } else if (stallStorage) {
+      indexedDB.open = () => ({})
     }
-  }, { denyStorage: Boolean(state.denyStorage) })
+  }, { denyStorage: Boolean(state.denyStorage), stallStorage: Boolean(state.stallStorage) })
   await context.route('**/*', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -243,6 +245,13 @@ try {
   await deniedPage.screenshot({ path: `${out}/sync-storage-denied.png` })
   await denied.context.close()
 
+  const stalled = await isolatedContext({ stallStorage: true })
+  const stalledPage = await stalled.context.newPage()
+  await open(stalledPage)
+  await expectPicture(stalledPage, jpeg)
+  assert.ok(stalled.state.snapshotGets > 0, 'a stalled IndexedDB read still loads the website workbook')
+  await stalled.context.close()
+
   const publisher = await isolatedContext()
   const page = await publisher.context.newPage()
   await open(page)
@@ -337,13 +346,29 @@ try {
   // A clean cache should not be rewritten just because validation/restoration
   // reconstructs object properties in a different order.
   const before = await storedRevision(page)
+  const metadataBeforeReload = publisher.state.metadataGets
+  const snapshotsBeforeReload = publisher.state.snapshotGets
   await page.reload()
   await page.getByTestId('practice-answer-w1-1').waitFor()
   await waitBanner(page, 'Up to date with website')
   await page.waitForTimeout(500)
   assert.equal(await storedRevision(page), before, 'read-only reload keeps the local storage revision')
   assert.equal(await page.evaluate(() => window.syncCacheWrites), 0, 'read-only reload causes no IndexedDB write')
+  assert.ok(publisher.state.metadataGets > metadataBeforeReload, 'reload checks the current website revision')
+  assert.equal(publisher.state.snapshotGets, snapshotsBeforeReload, 'unchanged reload transfers no snapshot')
+  const uploadsBeforeNoOp = publisher.state.uploadAttempts
+  await saveButton(page).click()
+  await page.getByRole('status').filter({ hasText: 'Saved to the website.' }).waitFor()
+  assert.equal(publisher.state.snapshotGets, snapshotsBeforeReload)
+  assert.equal(publisher.state.uploadAttempts, uploadsBeforeNoOp, 'saving a clean published workbook uploads no snapshot')
+  assert.equal(cloud.publications, successfulPublications)
+
+  replaceRemote('在重新加载之前发布的答案。')
+  await page.reload()
+  await waitBanner(page, 'Up to date with website')
   await mode(page, 'Answer key')
+  await waitKey(page, '在重新加载之前发布的答案。')
+  assert.ok(publisher.state.snapshotGets > snapshotsBeforeReload, 'a stale cached revision receives the new snapshot')
   for (const event of ['focus', 'visibilitychange', 'pageshow', 'online']) {
     const newer = `新版本答案 ${event}`
     replaceRemote(newer)

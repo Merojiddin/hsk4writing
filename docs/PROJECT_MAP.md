@@ -1,6 +1,6 @@
 # HSK 4 Writing project map
 
-Last updated: 2026-09-25.
+Last updated: 2026-12-12.
 
 ## Architecture and files
 
@@ -18,7 +18,8 @@ Standalone React 19 + TypeScript application built with Vite. `index.html` loads
 | `src/hsk/data.ts` | Workbook types, 45-set starter, strict validation, partial merging, image budgets, and revision-aware IndexedDB persistence. |
 | `src/hsk/locales/en.ts`, `src/hsk/locales/vi.ts` | English and Vietnamese interface and worksheet messages. |
 | `src/hsk/cloud.ts` | Cloud fetch/publish protocol and preservation of unpublished local drafts. |
-| `api/workbook.ts`, `server/workbook-cloud.ts` | Same-origin JSON endpoint, signed direct uploads/downloads, snapshot validation, conditional pointer publication, and old snapshot cleanup. |
+| `api/workbook.ts`, `server/workbook-cloud.ts` | Same-origin JSON endpoint, signed transfers, workbook validation, conditional publication and retirement of the superseded file. |
+| `api/cleanup.ts`, `scripts/verify-hsk-retention.mjs` | Authenticated daily cleanup of obsolete files and mocked Blob lifecycle checks. |
 | `public/hsk-favicon.svg` | App icon. |
 | `scripts/verify-hsk-workbook.mjs` | Isolated browser and PDF regression checks; writes ignored `artifacts/hsk/`. |
 | `scripts/verify-hsk-practice.mjs`, `scripts/verify-hsk-practice-browser.mjs` | Answer schema/checking/storage tests and isolated solving/key-editing/cloud/print browser regression checks. |
@@ -43,7 +44,9 @@ Standalone React 19 + TypeScript application built with Vite. `index.html` loads
 - IndexedDB remains the local draft cache. Optional `cloudRevision` (ETag or null) and `cloudDirty` track shared publication; portable backups strip these fields. Startup loads local and website data independently and waits for the website attempt before showing exercises, so fresh/private browsers do not display empty starter pages while materials download. Failed IndexedDB reads never prevent shared content loading and never overwrite the unreadable cache.
 - Uploads, content edits, imports, and answer keys automatically publish after 1.5 seconds of inactivity. A synchronous lock serializes uploads; edits during a save queue another complete snapshot with the acknowledged revision. The top-of-page status and picture count reflect server acknowledgements. Failure retains the local draft and offers explicit **Save to website** retry; stale revisions stop rather than overwrite newer remote content. Legacy drafts without a common revision require explicit review/save. **Load website copy** downloads a dirty draft backup before replacement. Learner attempts never publish.
 - Focus, visibility, restored-page and online events recheck uncached metadata. Unchanged clean revisions reuse the validated local snapshot; changed clean revisions refresh. A late response cannot replace newer edits. Canonical workbook comparisons prevent unnecessary IndexedDB writes from object key ordering. Confirmed matching remote content clears a stale dirty flag after a lost acknowledgement; final publication retries the same idempotent pathname once for transient failures.
-- Private Vercel Blob snapshots at `snapshots/<uuid>.json` embed all images; signed URLs expire after 15 minutes and direct transfers bypass function request limits. Uploads allow JSON up to 100 MiB; publication validates all 45 sets and image signatures. `published/current.json` contains `{pathname,savedAt,previous?}`. Atomic ETag conditional writes reject stale saves with HTTP 409. Cleanup retains current/previous snapshots and removes unused snapshots older than one hour (up to 1000 listed per save).
+- Private Vercel Blob stores one published workbook, including its pictures and answer keys. Signed direct transfers support JSON up to 100 MiB and expire after 15 minutes. A new upload under `workbooks/` is bound to its base revision. The server validates all 45 sets and picture signatures, swaps `published/current.json` using an ETag condition, then removes the displaced revision-bound file. Stale publications return HTTP 409. Legacy pointers and `snapshots/<uuid>.json` workbooks still load.
+- Vercel calls `/api/cleanup` daily, authenticated with the production `CRON_SECRET`. The job checks the published workbook before reclaiming obsolete legacy files, failed retirements and abandoned uploads older than one hour. A missing or unreadable publication preserves recovery files.
+- On reload, the browser checks remote metadata and reads IndexedDB concurrently. A matching clean local revision avoids downloading pictures again. Saving an already-published clean workbook verifies the revision without uploading it. A signed download that races retirement can retry once against a newer revision.
 - Anonymous editing is intentional: anyone with the website link can read and replace the shared workbook. Browser cross-origin writes are rejected, but there is no access control. The Blob token is server-only and stored in Vercel environments; `.env.local` is ignored. Hobby usage limits apply.
 - `Sheet` prints two portrait A4 pages per set, with 10 word questions on the first page and 5 picture prompts on the second. Current-set output has 2 pages; all-set output has 90. Controls and decorative interface backgrounds are hidden when printing.
 
@@ -52,6 +55,7 @@ Standalone React 19 + TypeScript application built with Vite. `index.html` loads
 - `npm run build`: TypeScript and production Vite build.
 - `npm run lint`: Oxlint.
 - `npm run verify:cloud`: draft reconciliation, remote refresh, legacy content preservation, metadata validation and portable backup checks.
+- `npm run verify:retention` exercises rapid saves, legacy cleanup, failed publication, concurrent writers and unreadable live data using a mock Blob store.
 - `npm run verify:sync`: isolated browser checks for automatic JPG/key publication, 50 exact images across fresh browser contexts, edits during slow uploads, failures/retries, blocked IndexedDB, delayed startup, focus/online refresh, stable read-only caches, and safe draft backups. All cloud endpoints are mocked; published user materials are untouched.
 - `npm run dev` serves local editing only. Use `vercel dev` with linked Blob environment variables for full local cloud endpoints.
 - `npm run verify:content`: validates supplied-content counts, missing parts, exact representative transcription, and safe one-time migration. Its Vite cache is isolated in `node_modules/.vite-content-verification` so it cannot invalidate a running development server.
@@ -62,6 +66,7 @@ Standalone React 19 + TypeScript application built with Vite. `index.html` loads
 
 ## Update notes
 
+- 2026-12-12: Replaced server-side workbook history with one live copy and added daily cleanup for obsolete files after editing stops. JSON exports still provide portable backups.
 - 2026-09-25: Fixed cross-device material visibility with automatic shared saves, server-confirmed picture counts, independent cloud loading in private browsers, and fresh metadata on return to the page. Drafts and workbook backups remain compatible.
 - 2026-09-25: Added solving and checking, editable answer keys with accepted variants, and private saved learner attempts. Blank two-page printing and legacy version 1 workbook compatibility are preserved.
 - 2026-09-25: Fixed JPG/JPEG selection and upload when file-type metadata is missing or nonstandard; verified normal, alias, generic, and empty MIME types plus corrupt-image rejection.

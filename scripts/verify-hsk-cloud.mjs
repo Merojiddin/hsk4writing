@@ -147,6 +147,28 @@ try {
     assert.equal(await downloadWithCache({ ...uploadedClean, cloudRevision: 'old' }), 2)
     assert.equal(await downloadWithCache({ ...uploadedClean, cloudRevision: null }), 2)
     assert.equal(await downloadWithCache({ ...uploadedClean, sets: uploadedClean.sets.slice(0, 1) }), 2)
+    calls.length = 0
+    await assert.rejects(publishWorkbook({ ...uploadedClean, cloudRevision: 'old' }, 'old'), CloudConflictError)
+    assert.deepEqual(calls.map(({ options }) => options.method), ['GET'], 'stale clean save checks the revision without an upload')
+    for (const scenario of ['retired', 'unchanged', 'both-retired']) {
+      let metadataReads = 0
+      const requestedSnapshots = []
+      globalThis.fetch = async (url) => {
+        if (url === '/api/workbook') {
+          metadataReads += 1
+          const revision = metadataReads === 1 || scenario === 'unchanged' ? 'old' : 'uploaded'
+          return Response.json({ revision, downloadUrl: `https://test.private.blob.vercel-storage.com/${revision}.json` })
+        }
+        requestedSnapshots.push(url.pathname)
+        return url.pathname === '/uploaded.json' && scenario === 'retired'
+          ? Response.json(uploadedClean)
+          : new Response(null, { status: 404 })
+      }
+      if (scenario === 'retired') assert.deepEqual(await fetchCloudWorkbook(), uploadedRemote)
+      else await assert.rejects(fetchCloudWorkbook(), /cloud_unavailable/)
+      assert.equal(metadataReads, 2)
+      assert.deepEqual(requestedSnapshots, scenario === 'unchanged' ? ['/old.json'] : ['/old.json', '/uploaded.json'])
+    }
     globalThis.fetch = async () => Response.json({ revision: null, downloadUrl: null })
     assert.deepEqual(await fetchCloudWorkbook(), emptyRemote)
     assert.deepEqual(await fetchCloudWorkbook(uploadedClean), emptyRemote)
